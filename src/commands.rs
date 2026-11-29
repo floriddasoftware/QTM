@@ -984,13 +984,19 @@ pub fn persist_network_event<E: HeritageEvent>(
 }
 
 
-/// WirePackets for one activation, network, and submission:
-/// ~/.qp/substrates/&lt;substrate&gt;/activations/&lt;activation&gt;/network/&lt;network&gt;/wirepackets/&lt;submission&gt;
+
+/// WirePackets for one activation, network, submission anchor, and budget unit:
+///
+/// ~/.qp/substrates/<substrate>/activations/<activation>/network/<network>/wirepackets/<submission>/<budget_unit>
+///
+/// `submission` is the fixed submission anchor.
+/// `budget_unit` identifies an individual packet file under that anchor.
 pub fn wirepackets_path(
     substrate: &str,
     activation: u64,
     network: &str,
     submission: u64,
+    budget_unit: u64,
 ) -> PathBuf {
     network_path(
         substrate,
@@ -999,14 +1005,16 @@ pub fn wirepackets_path(
     )
     .join("wirepackets")
     .join(submission.to_string())
+    .join(budget_unit.to_string())
 }
 
-/// Atomically persist serialized WirePackets for one submission.
+/// Atomically persist serialized WirePackets for one submission budget unit.
 pub fn persist_wirepackets(
     substrate: &str,
     activation: u64,
     network: &str,
     submission: u64,
+    budget_unit: u64,
     packets: &[u8],
 ) -> io::Result<()> {
     validate_substrate(substrate)?;
@@ -1019,32 +1027,43 @@ pub fn persist_wirepackets(
         ));
     }
 
-    fs::create_dir_all(
-        network_path(
-            substrate,
-            activation,
-            network,
+    if budget_unit == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "budget unit must be greater than zero",
+        ));
+    }
+
+    let path = wirepackets_path(
+        substrate,
+        activation,
+        network,
+        submission,
+        budget_unit,
+    );
+
+    let parent = path.parent().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid wire-packet path",
         )
-        .join("wirepackets"),
-    )?;
+    })?;
+
+    fs::create_dir_all(parent)?;
 
     write_payload_file(
-        &wirepackets_path(
-            substrate,
-            activation,
-            network,
-            submission,
-        ),
+        &path,
         packets,
     )
 }
 
-/// Load the exact persisted WirePackets for one submission.
+/// Load the exact persisted WirePackets for one submission budget unit.
 pub fn load_wirepackets(
     substrate: &str,
     activation: u64,
     network: &str,
     submission: u64,
+    budget_unit: u64,
 ) -> io::Result<Vec<u8>> {
     validate_substrate(substrate)?;
     validate_network(network)?;
@@ -1056,16 +1075,23 @@ pub fn load_wirepackets(
         ));
     }
 
+    if budget_unit == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "budget unit must be greater than zero",
+        ));
+    }
+
     fs::read(
         wirepackets_path(
             substrate,
             activation,
             network,
             submission,
+            budget_unit,
         ),
     )
 }
-
 
 
 /// Signing record for one wire-packet commitment:
