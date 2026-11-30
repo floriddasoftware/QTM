@@ -1073,6 +1073,406 @@ pub fn load_wirepackets(
 }
 
 
+#[derive(Debug, Clone)]
+pub struct PersistedInput {
+    pub input_index: usize,
+    pub previous_output_txid: String,
+    pub previous_output_vout: u32,
+    pub value: u64,
+    pub script_sig: Vec<u8>,
+    pub witness: Vec<Vec<u8>>,
+    pub sequence: u32,
+}
+
+/// Input directory belonging to one WirePacket submission:
+///
+/// ~/.qp/substrates/<substrate>/activations/<activation>/network/<network>/
+/// wirepackets/<submission>/inputs/<input_index>
+pub fn input_path(
+    substrate: &str,
+    activation: u64,
+    network: &str,
+    submission: u64,
+    input_index: usize,
+) -> PathBuf {
+    wirepackets_path(
+        substrate,
+        activation,
+        network,
+        submission,
+    )
+    .join("inputs")
+    .join(input_index.to_string())
+}
+
+/// VOUT directory nested behind its input:
+///
+/// ~/.qp/substrates/<substrate>/activations/<activation>/network/<network>/
+/// wirepackets/<submission>/inputs/<input_index>/vout/<vout>
+pub fn input_vout_path(
+    substrate: &str,
+    activation: u64,
+    network: &str,
+    submission: u64,
+    input_index: usize,
+    vout: u32,
+) -> PathBuf {
+    input_path(
+        substrate,
+        activation,
+        network,
+        submission,
+        input_index,
+    )
+    .join("vout")
+    .join(vout.to_string())
+}
+
+/// Persist one BitcoinPayload input behind its WirePacket submission.
+///
+/// Input data is persisted by input ordinal, with VOUT stored
+/// independently in a directory nested behind that input.
+///
+/// Layout:
+///
+/// inputs/<input_index>/input
+/// inputs/<input_index>/vout/<vout>
+///
+/// ScriptSig and witness items are stored as hexadecimal bytes.
+pub fn persist_input(
+    substrate: &str,
+    activation: u64,
+    network: &str,
+    submission: u64,
+    input_index: usize,
+    txid: &str,
+    vout: u32,
+    value: u64,
+    script_sig: &[u8],
+    witness: &[Vec<u8>],
+    sequence: u32,
+) -> io::Result<()> {
+    validate_substrate(substrate)?;
+    validate_network(network)?;
+
+    if submission == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "submission must be greater than zero",
+        ));
+    }
+
+    if txid.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "previous output txid cannot be empty",
+        ));
+    }
+
+    let input_dir = input_path(
+        substrate,
+        activation,
+        network,
+        submission,
+        input_index,
+    );
+
+    let input_file = input_dir.join("input");
+
+    let witness_entries = witness
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            format!(
+                "witness.{}={}",
+                index,
+                hex::encode(item),
+            )
+        })
+        .collect::<Vec<_>>();
+
+    let mut contents = vec![
+        format!("input_index={}", input_index),
+        format!("previous_output.txid={}", txid),
+        format!("value={}", value),
+        format!("script_sig={}", hex::encode(script_sig)),
+        format!("witness_count={}", witness.len()),
+        format!("sequence={}", sequence),
+    ];
+
+    contents.extend(witness_entries);
+
+    // Persist the input record.
+    write_payload_file(
+        &input_file,
+        contents.join("\n").as_bytes(),
+    )?;
+
+    // Persist VOUT behind its input directory.
+    let vout_path = input_vout_path(
+        substrate,
+        activation,
+        network,
+        submission,
+        input_index,
+        vout,
+    );
+
+    write_payload_file(
+        &vout_path,
+        vout.to_string().as_bytes(),
+    )
+}
+
+/// Load all inputs for one WirePacket submission.
+///
+/// Reads:
+///
+/// inputs/<input_index>/input
+/// inputs/<input_index>/vout/<vout>
+///
+/// Returns persisted inputs sorted by input_index.
+pub fn load_input(
+    substrate: &str,
+    activation: u64,
+    network: &str,
+    submission: u64,
+) -> io::Result<Vec<PersistedInput>> {
+    validate_substrate(substrate)?;
+    validate_network(network)?;
+
+    if submission == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "submission must be greater than zero",
+        ));
+    }
+
+    let inputs_dir = wirepackets_path(
+        substrate,
+        activation,
+        network,
+        submission,
+    )
+    .join("inputs");
+
+    if !inputs_dir.exists() {
+        return Ok(Vec::new());
+    }
+
+    let mut input_dirs = std::fs::read_dir(&inputs_dir)?
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect::<Vec<_>>();
+
+    input_dirs.sort_by_key(|path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.parse::<usize>().ok())
+            .unwrap_or(usize::MAX)
+    });
+
+    let mut inputs = Vec::with_capacity(input_dirs.len());
+
+    for input_dir in input_dirs {
+        let input_file = input_dir.join("input");
+
+        if !input_file.is_file() {
+            continue;
+        }
+
+        let contents = std::fs::read_to_string(&input_file)?;
+
+        let mut input_index = None;
+        let mut txid = None;
+        let mut value = None;
+        let mut script_sig = None;
+        let mut witness_count = None;
+        let mut witness_entries = Vec::<(usize, Vec<u8>)>::new();
+        let mut sequence = None;
+
+        for line in contents.lines() {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+
+            match key {
+                "input_index" => {
+                    input_index = Some(value.parse::<usize>().map_err(|_| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "invalid input_index",
+                        )
+                    })?);
+                }
+
+                "previous_output.txid" => {
+                    txid = Some(value.to_string());
+                }
+
+                "value" => {
+                    value = Some(value.parse::<u64>().map_err(|_| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "invalid input value",
+                        )
+                    })?);
+                }
+
+                "script_sig" => {
+                    script_sig = Some(hex::decode(value).map_err(|_| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "invalid script_sig hex",
+                        )
+                    })?);
+                }
+
+                "witness_count" => {
+                    witness_count = Some(value.parse::<usize>().map_err(|_| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "invalid witness_count",
+                        )
+                    })?);
+                }
+
+                "sequence" => {
+                    sequence = Some(value.parse::<u32>().map_err(|_| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "invalid sequence",
+                        )
+                    })?);
+                }
+
+                _ if key.starts_with("witness.") => {
+                    let index = key["witness.".len()..]
+                        .parse::<usize>()
+                        .map_err(|_| {
+                            io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "invalid witness index",
+                            )
+                        })?;
+
+                    let bytes = hex::decode(value).map_err(|_| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "invalid witness hex",
+                        )
+                    })?;
+
+                    witness_entries.push((index, bytes));
+                }
+
+                _ => {}
+            }
+        }
+
+        witness_entries.sort_by_key(|(index, _)| *index);
+
+        let witness = witness_entries
+            .into_iter()
+            .map(|(_, bytes)| bytes)
+            .collect::<Vec<_>>();
+
+        let persisted_witness_count = witness_count.unwrap_or(witness.len());
+
+        if witness.len() != persisted_witness_count {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "witness entry count does not match witness_count",
+            ));
+        }
+
+        // Read the VOUT from the input's nested VOUT directory.
+        let vout_dir = input_dir.join("vout");
+
+        let mut vout_entries = std::fs::read_dir(&vout_dir)?
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.path().is_file())
+            .collect::<Vec<_>>();
+
+        vout_entries.sort_by_key(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .parse::<u32>()
+                .unwrap_or(u32::MAX)
+        });
+
+        let vout_entry = vout_entries.first().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "missing persisted vout",
+            )
+        })?;
+
+        let previous_output_vout = vout_entry
+            .file_name()
+            .to_string_lossy()
+            .parse::<u32>()
+            .map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "invalid persisted vout index",
+                )
+            })?;
+
+        let persisted_vout = std::fs::read_to_string(vout_entry.path())?;
+
+        if persisted_vout.trim() != previous_output_vout.to_string() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "persisted vout does not match its directory",
+            ));
+        }
+
+        let input = PersistedInput {
+            input_index: input_index.ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "missing input_index",
+                )
+            })?,
+            previous_output_txid: txid.ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "missing previous_output.txid",
+                )
+            })?,
+            previous_output_vout,
+            value: value.ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "missing input value",
+                )
+            })?,
+            script_sig: script_sig.ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "missing script_sig",
+                )
+            })?,
+            witness,
+            sequence: sequence.ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "missing sequence",
+                )
+            })?,
+        };
+
+        inputs.push(input);
+    }
+
+    inputs.sort_by_key(|input| input.input_index);
+
+    Ok(inputs)
+}
+
 /// Signing record for one wire-packet commitment:
 /// ~/.qp/substrates/<substrate>/activations/<activation>/network/<network>/wirepacket/<commitment>/signing
 pub fn wirepacket_signing_path(
