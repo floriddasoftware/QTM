@@ -1286,7 +1286,7 @@ pub fn load_input(
 
         let mut input_index = None;
         let mut txid = None;
-        let mut value = None;
+        let mut input_value = None;
         let mut script_sig = None;
         let mut witness_count = None;
         let mut witness_entries = Vec::<(usize, Vec<u8>)>::new();
@@ -1312,7 +1312,7 @@ pub fn load_input(
                 }
 
                 "value" => {
-                    value = Some(value.parse::<u64>().map_err(|_| {
+                    input_value = Some(value.parse::<u64>().map_err(|_| {
                         io::Error::new(
                             io::ErrorKind::InvalidData,
                             "invalid input value",
@@ -1373,6 +1373,16 @@ pub fn load_input(
 
         witness_entries.sort_by_key(|(index, _)| *index);
 
+        // Ensure witness indexes are contiguous and start at zero.
+        for (expected, (actual, _)) in witness_entries.iter().enumerate() {
+            if *actual != expected {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "witness indexes are not contiguous",
+                ));
+            }
+        }
+
         let witness = witness_entries
             .into_iter()
             .map(|(_, bytes)| bytes)
@@ -1387,8 +1397,15 @@ pub fn load_input(
             ));
         }
 
-        // Read the VOUT from the input's nested VOUT directory.
+        // Read VOUT from the input's nested VOUT directory.
         let vout_dir = input_dir.join("vout");
+
+        if !vout_dir.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "missing persisted vout directory",
+            ));
+        }
 
         let mut vout_entries = std::fs::read_dir(&vout_dir)?
             .filter_map(|entry| entry.ok())
@@ -1444,7 +1461,7 @@ pub fn load_input(
                 )
             })?,
             previous_output_vout,
-            value: value.ok_or_else(|| {
+            value: input_value.ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
                     "missing input value",
@@ -1472,7 +1489,6 @@ pub fn load_input(
 
     Ok(inputs)
 }
-
 /// Signing record for one wire-packet commitment:
 /// ~/.qp/substrates/<substrate>/activations/<activation>/network/<network>/wirepacket/<commitment>/signing
 pub fn wirepacket_signing_path(
