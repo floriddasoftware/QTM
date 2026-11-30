@@ -1005,6 +1005,24 @@ pub fn wirepackets_path(
     .join(submission.to_string())
 }
 
+/// WirePackets serialized file for one submission.
+///
+/// ~/.qp/substrates/<substrate>/activations/<activation>/network/<network>/wirepackets/<submission>/wirepackets
+pub fn wirepackets_file_path(
+    substrate: &str,
+    activation: u64,
+    network: &str,
+    submission: u64,
+) -> PathBuf {
+    wirepackets_path(
+        substrate,
+        activation,
+        network,
+        submission,
+    )
+    .join("wirepackets")
+}
+
 
 /// Atomically persist serialized WirePackets for one submission.
 pub fn persist_wirepackets(
