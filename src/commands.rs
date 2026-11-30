@@ -985,18 +985,16 @@ pub fn persist_network_event<E: HeritageEvent>(
 
 
 
-/// WirePackets for one activation, network, submission anchor, and budget unit:
+/// WirePackets for one activation, network, and submission:
 ///
-/// ~/.qp/substrates/<substrate>/activations/<activation>/network/<network>/wirepackets/<submission>/<budget_unit>
+/// ~/.qp/substrates/<substrate>/activations/<activation>/network/<network>/wirepackets/<submission>
 ///
-/// `submission` is the fixed submission anchor.
-/// `budget_unit` identifies an individual packet file under that anchor.
+/// `submission` identifies the persisted packet file.
 pub fn wirepackets_path(
     substrate: &str,
     activation: u64,
     network: &str,
     submission: u64,
-    budget_unit: u64,
 ) -> PathBuf {
     network_path(
         substrate,
@@ -1005,16 +1003,14 @@ pub fn wirepackets_path(
     )
     .join("wirepackets")
     .join(submission.to_string())
-    .join(budget_unit.to_string())
 }
 
-/// Atomically persist serialized WirePackets for one submission budget unit.
+/// Atomically persist serialized WirePackets for one submission.
 pub fn persist_wirepackets(
     substrate: &str,
     activation: u64,
     network: &str,
     submission: u64,
-    budget_unit: u64,
     packets: &[u8],
 ) -> io::Result<()> {
     validate_substrate(substrate)?;
@@ -1027,19 +1023,11 @@ pub fn persist_wirepackets(
         ));
     }
 
-    if budget_unit == 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "budget unit must be greater than zero",
-        ));
-    }
-
     let path = wirepackets_path(
         substrate,
         activation,
         network,
         submission,
-        budget_unit,
     );
 
     let parent = path.parent().ok_or_else(|| {
@@ -1057,13 +1045,12 @@ pub fn persist_wirepackets(
     )
 }
 
-/// Load the exact persisted WirePackets for one submission budget unit.
+/// Load the exact persisted WirePackets for one submission.
 pub fn load_wirepackets(
     substrate: &str,
     activation: u64,
     network: &str,
     submission: u64,
-    budget_unit: u64,
 ) -> io::Result<Vec<u8>> {
     validate_substrate(substrate)?;
     validate_network(network)?;
@@ -1075,20 +1062,12 @@ pub fn load_wirepackets(
         ));
     }
 
-    if budget_unit == 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "budget unit must be greater than zero",
-        ));
-    }
-
     fs::read(
         wirepackets_path(
             substrate,
             activation,
             network,
             submission,
-            budget_unit,
         ),
     )
 }
