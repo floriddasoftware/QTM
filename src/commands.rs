@@ -1005,6 +1005,7 @@ pub fn wirepackets_path(
     .join(submission.to_string())
 }
 
+
 /// Atomically persist serialized WirePackets for one submission.
 pub fn persist_wirepackets(
     substrate: &str,
@@ -1023,27 +1024,28 @@ pub fn persist_wirepackets(
         ));
     }
 
-    let path = wirepackets_path(
+    let directory = wirepackets_path(
         substrate,
         activation,
         network,
         submission,
     );
 
-    let parent = path.parent().ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "invalid wire-packet path",
-        )
-    })?;
+    fs::create_dir_all(&directory)?;
 
-    fs::create_dir_all(parent)?;
+    let path = wirepackets_file_path(
+        substrate,
+        activation,
+        network,
+        submission,
+    );
 
     write_payload_file(
         &path,
         packets,
     )
 }
+
 
 /// Load the exact persisted WirePackets for one submission.
 pub fn load_wirepackets(
@@ -1062,14 +1064,26 @@ pub fn load_wirepackets(
         ));
     }
 
-    fs::read(
-        wirepackets_path(
-            substrate,
-            activation,
-            network,
-            submission,
-        ),
-    )
+    let path = wirepackets_file_path(
+        substrate,
+        activation,
+        network,
+        submission,
+    );
+
+    let metadata = fs::metadata(&path)?;
+
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "WirePackets submission is not a file: {}",
+                path.display(),
+            ),
+        ));
+    }
+
+    fs::read(path)
 }
 
 
