@@ -1521,6 +1521,104 @@ pub fn load_input(
 
     Ok(inputs)
 }
+
+
+/// Serialized PSBT file for one WirePackets submission.
+///
+/// ~/.qp/substrates/<substrate>/activations/<activation>/network/<network>/wirepackets/<submission>/psbt
+pub fn psbt_file_path(
+    substrate: &str,
+    activation: u64,
+    network: &str,
+    submission: u64,
+) -> PathBuf {
+    wirepackets_path(
+        substrate,
+        activation,
+        network,
+        submission,
+    )
+    .join("psbt")
+}
+
+/// Atomically persist the PSBT for one submission.
+pub fn persist_psbt(
+    substrate: &str,
+    activation: u64,
+    network: &str,
+    submission: u64,
+    psbt: &[u8],
+) -> io::Result<()> {
+    validate_substrate(substrate)?;
+    validate_network(network)?;
+
+    if submission == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "submission must be greater than zero",
+        ));
+    }
+
+    let directory = wirepackets_path(
+        substrate,
+        activation,
+        network,
+        submission,
+    );
+
+    fs::create_dir_all(&directory)?;
+
+    let path = psbt_file_path(
+        substrate,
+        activation,
+        network,
+        submission,
+    );
+
+    write_payload_file(
+        &path,
+        psbt,
+    )
+}
+
+/// Load the persisted PSBT belonging to one submission.
+pub fn load_psbt(
+    substrate: &str,
+    activation: u64,
+    network: &str,
+    submission: u64,
+) -> io::Result<Vec<u8>> {
+    validate_substrate(substrate)?;
+    validate_network(network)?;
+
+    if submission == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "submission must be greater than zero",
+        ));
+    }
+
+    let path = psbt_file_path(
+        substrate,
+        activation,
+        network,
+        submission,
+    );
+
+    let metadata = fs::metadata(&path)?;
+
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "PSBT submission is not a file: {}",
+                path.display(),
+            ),
+        ));
+    }
+
+    fs::read(path)
+}
 /// Signing record for one wire-packet commitment:
 /// ~/.qp/substrates/<substrate>/activations/<activation>/network/<network>/wirepacket/<commitment>/signing
 pub fn wirepacket_signing_path(
