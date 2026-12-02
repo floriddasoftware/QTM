@@ -1619,6 +1619,9 @@ pub fn load_psbt(
 
     fs::read(path)
 }
+
+
+ 
 /// Signing record for one wire-packet commitment:
 /// ~/.qp/substrates/<substrate>/activations/<activation>/network/<network>/wirepacket/<commitment>/signing
 pub fn wirepacket_signing_path(
@@ -1692,6 +1695,270 @@ fn validate_commitment(commitment: &str) -> io::Result<()> {
 
     Ok(())
 }
+
+
+
+// ------------------------------------------------------------
+// Bitcoin Output Persistence
+// ------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub struct PersistedOutput {
+    pub output_index: usize,
+    pub vout: u32,
+    pub value: u64,
+    pub script_pubkey: Vec<u8>,
+}
+
+/// Output directory belonging to one WirePacket submission:
+///
+/// ~/.qp/substrates/<substrate>/activations/<activation>/network/<network>/
+/// wirepackets/<submission>/outputs
+pub fn outputs_path(
+    substrate: &str,
+    activation: u64,
+    network: &str,
+    submission: u64,
+) -> PathBuf {
+    wirepackets_path(
+        substrate,
+        activation,
+        network,
+        submission,
+    )
+    .join("outputs")
+}
+
+/// Canonical output file:
+///
+/// wirepackets/<submission>/outputs/outputs
+pub fn outputs_file_path(
+    substrate: &str,
+    activation: u64,
+    network: &str,
+    submission: u64,
+) -> PathBuf {
+    outputs_path(
+        substrate,
+        activation,
+        network,
+        submission,
+    )
+    .join("outputs")
+}
+
+/// Persist all BitcoinPayload outputs for one submission.
+///
+/// Each line contains:
+///
+/// output_index<TAB>vout<TAB>value_sat<TAB>script_pubkey_hex
+///
+/// The entire output collection is atomically persisted as one file.
+pub fn persist_outputs(
+    substrate: &str,
+    activation: u64,
+    network: &str,
+    submission: u64,
+    outputs: &[(u32, u64, Vec<u8>)],
+) -> io::Result<()> {
+    validate_substrate(substrate)?;
+    validate_network(network)?;
+
+    if submission == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "submission must be greater than zero",
+        ));
+    }
+
+    if outputs.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "cannot persist an empty Bitcoin output collection",
+        ));
+    }
+
+    let mut entries = Vec::with_capacity(outputs.len());
+
+    for (index, (vout, value, script_pubkey)) in
+        outputs.iter().enumerate()
+    {
+        if *vout as usize != index {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "output VOUT does not match output index: index={} vout={}",
+                    index,
+                    vout,
+                ),
+            ));
+        }
+
+        entries.push(format!(
+            "{}\t{}\t{}\t{}",
+            index,
+            vout,
+            value,
+            hex::encode(script_pubkey),
+        ));
+    }
+
+    let path = outputs_file_path(
+        substrate,
+        activation,
+        network,
+        submission,
+    );
+
+    write_payload_file(
+        &path,
+        entries.join("\n").as_bytes(),
+    )
+}
+
+/// Load every output belonging to one submission.
+///
+/// Performs one file read and parses outputs in their
+/// original transaction order.
+///
+/// No directory enumeration or per-output file reads.
+pub fn load_outputs(
+    substrate: &str,
+    activation: u64,
+    network: &str,
+    submission: u64,
+) -> io::Result<Vec<PersistedOutput>> {
+    validate_substrate(substrate)?;
+    validate_network(network)?;
+
+    if submission == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "submission must be greater than zero",
+        ));
+    }
+
+    let path = outputs_file_path(
+        substrate,
+        activation,
+        network,
+        submission,
+    );
+
+    let metadata = fs::metadata(&path)?;
+
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "Bitcoin outputs path is not a regular file: {}",
+                path.display(),
+            ),
+        ));
+    }
+
+    // One disk read for the entire output collection.
+    let contents = fs::read_to_string(&path)?;
+
+    let mut outputs = Vec::new();
+
+    for (expected_index, line) in contents.lines().enumerate() {
+        let mut fields = line.split('\t');
+
+        let output_index = fields
+            .next()
+            .and_then(|value| value.parse::<usize>().ok())
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "invalid output index",
+                )
+            })?;
+
+        let vout = fields
+            .next()
+            .and_then(|value| value.parse::<u32>().ok())
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "invalid output VOUT",
+                )
+            })?;
+
+        let value = fields
+            .next()
+            .and_then(|value| value.parse::<u64>().ok())
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "invalid output value",
+                )
+            })?;
+
+        let script_pubkey = fields
+            .next()
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "missing output scriptPubKey",
+                )
+            })
+            .and_then(|value| {
+                hex::decode(value).map_err(|_| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "invalid output scriptPubKey hex",
+                    )
+                })
+            })?;
+
+        if fields.next().is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unexpected fields in persisted Bitcoin output",
+            ));
+        }
+
+        if output_index != expected_index {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "output indexes are not contiguous: expected={} actual={}",
+                    expected_index,
+                    output_index,
+                ),
+            ));
+        }
+
+        if vout as usize != output_index {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "output VOUT mismatch: index={} vout={}",
+                    output_index,
+                    vout,
+                ),
+            ));
+        }
+
+        outputs.push(PersistedOutput {
+            output_index,
+            vout,
+            value,
+            script_pubkey,
+        });
+    }
+
+    if outputs.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "persisted Bitcoin outputs are empty",
+        ));
+    }
+
+    Ok(outputs)
+}
+
 
 /// Exile persists only its output environment.
 pub fn persist_exile_payload(
