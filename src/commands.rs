@@ -1620,7 +1620,119 @@ pub fn load_psbt(
     fs::read(path)
 }
 
- 
+
+/// Finalized settlement file for one WirePackets submission.
+///
+/// ~/.qp/substrates/<substrate>/activations/<activation>/network/<network>/
+/// wirepackets/<submission>/finalized
+pub fn finalized_file_path(
+    substrate: &str,
+    activation: u64,
+    network: &str,
+    submission: u64,
+) -> PathBuf {
+    wirepackets_path(
+        substrate,
+        activation,
+        network,
+        submission,
+    )
+    .join("finalized")
+}
+
+/// Atomically persist the serialized FinalizedSettlement.
+///
+/// Serialization is owned by bit-miner because FinalizedSettlement
+/// is a bit-miner type and must not be imported into qp-hd.
+pub fn persist_finalized(
+    substrate: &str,
+    activation: u64,
+    network: &str,
+    submission: u64,
+    finalized: &[u8],
+) -> io::Result<()> {
+    validate_substrate(substrate)?;
+    validate_network(network)?;
+
+    if submission == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "submission must be greater than zero",
+        ));
+    }
+
+    if finalized.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "finalized settlement cannot be empty",
+        ));
+    }
+
+    let path = finalized_file_path(
+        substrate,
+        activation,
+        network,
+        submission,
+    );
+
+    write_payload_file(
+        &path,
+        finalized,
+    )
+}
+
+/// Load the serialized FinalizedSettlement for one submission.
+///
+/// Returns the exact bytes written by persist_finalized().
+/// The caller in bit-miner is responsible for deserialization.
+pub fn load_finalized(
+    substrate: &str,
+    activation: u64,
+    network: &str,
+    submission: u64,
+) -> io::Result<Vec<u8>> {
+    validate_substrate(substrate)?;
+    validate_network(network)?;
+
+    if submission == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "submission must be greater than zero",
+        ));
+    }
+
+    let path = finalized_file_path(
+        substrate,
+        activation,
+        network,
+        submission,
+    );
+
+    let metadata = fs::metadata(&path)?;
+
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "finalized settlement is not a file: {}",
+                path.display(),
+            ),
+        ));
+    }
+
+    let contents = fs::read(path)?;
+
+    if contents.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "persisted finalized settlement is empty",
+        ));
+    }
+
+    Ok(contents)
+}
+
+
 /// Signing record for one wire-packet commitment:
 /// ~/.qp/substrates/<substrate>/activations/<activation>/network/<network>/wirepacket/<commitment>/signing
 pub fn wirepacket_signing_path(
