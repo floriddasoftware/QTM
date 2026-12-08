@@ -1523,7 +1523,7 @@ pub fn load_input(
 }
 
 
-/// Serialized PSBT file for one WirePackets submission.
+/// Serialized TX file for one WirePackets submission.
 ///
 /// ~/.qp/substrates/<substrate>/activations/<activation>/network/<network>/wirepackets/<submission>/psbt
 pub fn psbt_file_path(
@@ -1551,13 +1551,6 @@ pub fn persist_psbt(
 ) -> io::Result<()> {
     validate_substrate(substrate)?;
     validate_network(network)?;
-
-    if submission == 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "submission must be greater than zero",
-        ));
-    }
 
     let directory = wirepackets_path(
         substrate,
@@ -1591,13 +1584,6 @@ pub fn load_psbt(
     validate_substrate(substrate)?;
     validate_network(network)?;
 
-    if submission == 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "submission must be greater than zero",
-        ));
-    }
-
     let path = psbt_file_path(
         substrate,
         activation,
@@ -1619,7 +1605,6 @@ pub fn load_psbt(
 
     fs::read(path)
 }
-
 
 /// Finalized settlement file for one WirePackets submission.
 ///
