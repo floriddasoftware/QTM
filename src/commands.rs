@@ -1813,6 +1813,7 @@ fn validate_commitment(commitment: &str) -> io::Result<()> {
 // Bitcoin Output Persistence
 // ------------------------------------------------------------
 
+
 #[derive(Debug, Clone)]
 pub struct PersistedOutput {
     pub output_index: usize,
@@ -1860,6 +1861,8 @@ pub fn outputs_file_path(
 
 /// Persist all BitcoinPayload outputs for one submission.
 ///
+/// Submission zero is a valid persisted budget unit.
+///
 /// Each line contains:
 ///
 /// output_index<TAB>vout<TAB>value_sat<TAB>script_pubkey_hex
@@ -1874,13 +1877,6 @@ pub fn persist_outputs(
 ) -> io::Result<()> {
     validate_substrate(substrate)?;
     validate_network(network)?;
-
-    if submission == 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "submission must be greater than zero",
-        ));
-    }
 
     if outputs.is_empty() {
         return Err(io::Error::new(
@@ -1929,6 +1925,8 @@ pub fn persist_outputs(
 
 /// Load every output belonging to one submission.
 ///
+/// Accepts every inclusive budget unit, including submission zero.
+///
 /// Performs one file read and parses outputs in their
 /// original transaction order.
 ///
@@ -1941,13 +1939,6 @@ pub fn load_outputs(
 ) -> io::Result<Vec<PersistedOutput>> {
     validate_substrate(substrate)?;
     validate_network(network)?;
-
-    if submission == 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "submission must be greater than zero",
-        ));
-    }
 
     let path = outputs_file_path(
         substrate,
