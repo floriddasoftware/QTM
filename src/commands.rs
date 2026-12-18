@@ -1024,7 +1024,9 @@ pub fn wirepackets_file_path(
 }
 
 
+
 /// Atomically persist serialized WirePackets for one submission.
+/// Submission indices are inclusive: 0..=N.
 pub fn persist_wirepackets(
     substrate: &str,
     activation: u64,
@@ -1034,13 +1036,6 @@ pub fn persist_wirepackets(
 ) -> io::Result<()> {
     validate_substrate(substrate)?;
     validate_network(network)?;
-
-    if submission == 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "submission must be greater than zero",
-        ));
-    }
 
     let directory = wirepackets_path(
         substrate,
@@ -1058,14 +1053,11 @@ pub fn persist_wirepackets(
         submission,
     );
 
-    write_payload_file(
-        &path,
-        packets,
-    )
+    write_payload_file(&path, packets)
 }
 
-
 /// Load the exact persisted WirePackets for one submission.
+/// Submission indices are inclusive: 0..=N.
 pub fn load_wirepackets(
     substrate: &str,
     activation: u64,
@@ -1074,13 +1066,6 @@ pub fn load_wirepackets(
 ) -> io::Result<Vec<u8>> {
     validate_substrate(substrate)?;
     validate_network(network)?;
-
-    if submission == 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "submission must be greater than zero",
-        ));
-    }
 
     let path = wirepackets_file_path(
         substrate,
