@@ -1591,6 +1591,103 @@ pub fn load_psbt(
     fs::read(path)
 }
 
+
+
+/// Signed Bitcoin transaction file for one WirePackets submission.
+///
+/// ~/.qp/substrates/<substrate>/activations/<activation>/network/<network>/
+/// wirepackets/<submission>/transaction
+pub fn signed_bitcoin_transaction_path(
+    substrate: &str,
+    activation: u64,
+    network: &str,
+    submission: u64,
+) -> PathBuf {
+    wirepackets_path(
+        substrate,
+        activation,
+        network,
+        submission,
+    )
+    .join("transaction")
+}
+
+/// Atomically persist the serialized signed Bitcoin transaction.
+///
+/// `transaction` contains the raw Bitcoin consensus serialization,
+/// including SegWit witness data when present.
+pub fn persist_signed_bitcoin_transaction(
+    substrate: &str,
+    activation: u64,
+    network: &str,
+    submission: u64,
+    transaction: &[u8],
+) -> io::Result<()> {
+    validate_substrate(substrate)?;
+    validate_network(network)?;
+
+    if transaction.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "signed Bitcoin transaction cannot be empty",
+        ));
+    }
+
+    let path = signed_bitcoin_transaction_path(
+        substrate,
+        activation,
+        network,
+        submission,
+    );
+
+    write_payload_file(
+        &path,
+        transaction,
+    )
+}
+
+/// Load the persisted signed Bitcoin transaction.
+pub fn load_signed_bitcoin_transaction(
+    substrate: &str,
+    activation: u64,
+    network: &str,
+    submission: u64,
+) -> io::Result<Vec<u8>> {
+    validate_substrate(substrate)?;
+    validate_network(network)?;
+
+    let path = signed_bitcoin_transaction_path(
+        substrate,
+        activation,
+        network,
+        submission,
+    );
+
+    let metadata = fs::metadata(&path)?;
+
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "signed Bitcoin transaction is not a file: {}",
+                path.display(),
+            ),
+        ));
+    }
+
+    let transaction = fs::read(path)?;
+
+    if transaction.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "persisted signed Bitcoin transaction is empty",
+        ));
+    }
+
+    Ok(transaction)
+}
+
+
 /// Finalized settlement file for one WirePackets submission.
 ///
 /// ~/.qp/substrates/<substrate>/activations/<activation>/network/<network>/
