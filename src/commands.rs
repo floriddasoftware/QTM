@@ -2865,12 +2865,22 @@ pub fn bit_log_path(
     let path = activation_path
         .join(network)
         .join("logs")
-        .join(flow_name)
-        .join("bit-miner.log");
+        .join(format!("bit-miner-{flow_name}.log"));
 
-    if !path.exists() {
-        write_payload_file(&path, b"")?;
-    }
+    let log_directory = path.parent().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Bitcoin runtime log path has no parent directory",
+        )
+    })?;
+
+    fs::create_dir_all(log_directory)?;
+
+    // Create the log if absent; preserve existing log contents.
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)?;
 
     Ok(path)
 }
