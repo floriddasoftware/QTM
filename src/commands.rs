@@ -2839,3 +2839,31 @@ pub fn load_event_at_activation(
         })
     }
 }
+
+pub fn bit_log_path(
+    substrate: &str,
+    activation: u64,
+    network: &str,
+    flow: &Flow,
+) -> PathBuf {
+    let activation_path = event_path_at_activation(
+        substrate,
+        activation,
+    )
+    .unwrap_or_else(|| {
+        substrate_root()
+            .join(substrate)
+            .join("event")
+            .join(activation.to_string())
+    });
+
+    let flow_name = match flow {
+        Flow::Receive => "receive".to_string(),
+        Flow::Change(delta) => format!("change-{delta}"),
+    };
+
+    activation_path
+        .join(network)
+        .join("logs")
+        .join(format!("bit-miner-{flow_name}.log"))
+}
