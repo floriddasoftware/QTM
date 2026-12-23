@@ -2865,7 +2865,8 @@ pub fn bit_log_path(
     let path = activation_path
         .join(network)
         .join("logs")
-        .join(format!("bit-miner-{flow_name}.log"));
+        .join(flow_name)
+        .join("bit-miner.log");
 
     if !path.exists() {
         write_payload_file(&path, b"")?;
