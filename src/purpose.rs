@@ -57,8 +57,8 @@ impl BIP39Language {
     pub fn to_bip39_language(self) -> Language {
         match self {
             Self::English => Language::English,
-            Self::ChineseSimplified => Language::ChineseSimplified,
-            Self::ChineseTraditional => Language::ChineseTraditional,
+            Self::ChineseSimplified => Language::SimplifiedChinese,
+            Self::ChineseTraditional => Language::TraditionalChinese,
             Self::French => Language::French,
             Self::Italian => Language::Italian,
             Self::Japanese => Language::Japanese,
@@ -347,48 +347,50 @@ impl StandardWallet {
         ))
     }
 
-    /// Derive a child from an existing extended private node.
-    pub fn derive_child(
-        parent: &StandardWalletNode,
-        child_number: u32,
-        hardened: bool,
-    ) -> Result<StandardWalletNode, BIP39Error> {
-        let secp = Secp256k1::new();
+/// Derive a child from an existing extended private node.
+pub fn derive_child(
+    parent: &StandardWalletNode,
+    child_number: u32,
+    hardened: bool,
+) -> Result<StandardWalletNode, BIP39Error> {
+    let secp = Secp256k1::new();
 
-        let parent_xpriv = Self::xpriv_from_node(parent)?;
+    let parent_xpriv = Self::xpriv_from_node(parent)?;
 
-        let child = if hardened {
-            bitcoin::bip32::ChildNumber::from_hardened_idx(child_number)
-        } else {
-            bitcoin::bip32::ChildNumber::from_normal_idx(child_number)
-        }
+    let child = if hardened {
+        bitcoin::bip32::ChildNumber::from_hardened_idx(child_number)
+    } else {
+        bitcoin::bip32::ChildNumber::from_normal_idx(child_number)
+    }
+    .map_err(|e| BIP39Error::Derivation(e.to_string()))?;
+
+    let derivation_path = DerivationPath::from(vec![child]);
+
+    let child_xpriv = parent_xpriv
+        .derive_priv(&secp, &derivation_path)
         .map_err(|e| BIP39Error::Derivation(e.to_string()))?;
 
-        let child_xpriv = parent_xpriv
-            .derive_priv(&secp, &[child].into())
-            .map_err(|e| BIP39Error::Derivation(e.to_string()))?;
+    let path = if parent.path == "m" {
+        format!(
+            "m/{}{}",
+            child_number,
+            if hardened { "'" } else { "" }
+        )
+    } else {
+        format!(
+            "{}/{}{}",
+            parent.path,
+            child_number,
+            if hardened { "'" } else { "" }
+        )
+    };
 
-        let path = if parent.path == "m" {
-            format!(
-                "m/{}{}",
-                child_number,
-                if hardened { "'" } else { "" }
-            )
-        } else {
-            format!(
-                "{}/{}{}",
-                parent.path,
-                child_number,
-                if hardened { "'" } else { "" }
-            )
-        };
-
-        Ok(Self::node_from_xpriv(
-            &child_xpriv,
-            &secp,
-            path,
-        ))
-    }
+    Ok(Self::node_from_xpriv(
+        &child_xpriv,
+        &secp,
+        path,
+    ))
+}
 
     fn node_from_xpriv(
         xpriv: &Xpriv,
@@ -409,31 +411,32 @@ impl StandardWallet {
     }
 
     fn xpriv_from_node(
-        node: &StandardWalletNode,
-    ) -> Result<Xpriv, BIP39Error> {
-        let private_key = bitcoin::secp256k1::SecretKey::from_slice(
-            &node.private_key,
-        )
-        .map_err(|e| BIP39Error::Derivation(e.to_string()))?;
+    node: &StandardWalletNode,
+) -> Result<Xpriv, BIP39Error> {
+    let private_key = bitcoin::secp256k1::SecretKey::from_slice(
+        &node.private_key,
+    )
+    .map_err(|e| BIP39Error::Derivation(e.to_string()))?;
 
-        let chain_code = bitcoin::bip32::ChainCode::from_bytes(
-            node.chain_code,
-        );
+    let chain_code =
+        bitcoin::bip32::ChainCode::from(node.chain_code);
 
-        let child_number = bitcoin::bip32::ChildNumber::from(
-            node.child_number,
-        );
+    let child_number = bitcoin::bip32::ChildNumber::from(
+        node.child_number,
+    );
 
-        Ok(Xpriv {
-            network: NetworkKind::Main,
-            depth: node.depth,
-            parent_fingerprint:
-                bitcoin::bip32::Fingerprint::from(node.parent_fingerprint),
-            child_number,
-            private_key,
-            chain_code,
-        })
-    }
+    Ok(Xpriv {
+        network: NetworkKind::Main,
+        depth: node.depth,
+        parent_fingerprint:
+            bitcoin::bip32::Fingerprint::from(
+                node.parent_fingerprint,
+            ),
+        child_number,
+        private_key,
+        chain_code,
+    })
+}
 }
 
 // ─────────────────────────────────────────────
