@@ -2,7 +2,10 @@
 
 use qtm_graph::graph::frame::Depth;
 use quantom_value::{QuantPerm, Heritage};
-use crate::purpose::{Purpose as SeedPurpose, SeedSource};
+use crate::purpose::{Purpose as SeedPurpose,SeedSource,
+    StandardWallet,
+    StandardWalletNode,
+};
 use crate::protocolvalue::Qtm;
 use crate::pathsregistry::{CoinType, Purpose, WalletOutput,
     PURPOSE_44,
@@ -457,6 +460,123 @@ impl QP44 {
                 coordinate: qtm.coordinate,
                 commitment: qtm.commitment,  // ✅ economic binding
             });
+        }
+
+        Ok(outputs)
+    }
+
+
+
+
+    /// Derive standard BIP-32 wallet nodes from a BIP-39 mnemonic.
+    ///
+    /// Each requested coin receives its own BIP-44-style derivation path:
+    ///
+    /// m / purpose' / coin_type' / account' / 0 / address_index
+    ///
+    /// The original 64-byte BIP-39 seed is passed directly to
+    /// StandardWallet::derive_path().
+    ///
+    /// This function does not construct or modify QuantPerm state.
+    pub fn derive_wallet_bip(
+        request: WalletRequest,
+    ) -> Result<Vec<StandardWalletNode>, String> {
+        let mut outputs = Vec::with_capacity(request.coins.len());
+
+        if request.coins.is_empty() {
+            return Ok(outputs);
+        }
+
+        // Standard BIP-44 purpose, coin type and account are hardened.
+        // The address index is a normal child index.
+        const MAX_CHILD_INDEX: u32 = 0x7fff_ffff;
+
+        let purpose = request.purpose.value();
+
+        if purpose > MAX_CHILD_INDEX as u128 {
+            return Err(
+                "BIP purpose exceeds the valid hardened index range".into()
+            );
+        }
+
+        if request.account > MAX_CHILD_INDEX {
+            return Err(
+                "BIP account exceeds the valid hardened index range".into()
+            );
+        }
+
+        if request.index > MAX_CHILD_INDEX {
+            return Err(
+                "BIP address index exceeds the valid normal index range".into()
+            );
+        }
+
+        // Obtain the original standard 64-byte BIP-39 seed.
+        //
+        // Raw and Custom SeedSource values are deliberately rejected:
+        // they are QTM seed inputs, not BIP-39 mnemonic material.
+        let seed = match &request.seed {
+            SeedSource::BIP39 {
+                phrase,
+                language,
+                passphrase,
+            } => {
+                SeedPurpose::bip39_seed(
+                    phrase,
+                    *language,
+                    passphrase.as_deref(),
+                )?
+            }
+
+            SeedSource::Raw(_) => {
+                return Err(
+                    "Standard BIP wallet derivation requires a BIP-39 mnemonic; Raw seed supplied".into()
+                );
+            }
+
+            SeedSource::Custom(_) => {
+                return Err(
+                    "Standard BIP wallet derivation requires a BIP-39 mnemonic; Custom seed supplied".into()
+                );
+            }
+        };
+
+        // Derive one independent standard wallet node per coin.
+        for coin in &request.coins {
+            // StandardWalletNode uses secp256k1.
+            // Solana's standard wallet derivation requires an
+            // Ed25519-compatible derivation implementation.
+            if *coin == CoinType::Solana {
+                return Err(
+                    "Solana cannot be derived using StandardWalletNode: an Ed25519 wallet derivation pipeline is required".into()
+                );
+            }
+
+            let coin_type = coin.retained_mass();
+
+            // BIP-44-style path:
+            //
+            // m / purpose' / coin_type' / account' / change / index
+            //
+            // Change is set to 0 (external/receiving chain).
+            let path = format!(
+                "m/{}'/{}'/{}'/0/{}",
+                purpose,
+                coin_type,
+                request.account,
+                request.index,
+            );
+
+            // Standard BIP-32 derivation.
+            // Returns the private key, chain code, compressed public key,
+            // depth, parent fingerprint, child number and canonical path.
+            let node = StandardWallet::derive_path(
+                &seed,
+                &path,
+            )
+            .map_err(|e| e.to_string())?;
+
+            outputs.push(node);
         }
 
         Ok(outputs)
